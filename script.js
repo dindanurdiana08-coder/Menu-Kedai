@@ -38,14 +38,14 @@ try { nama = sessionStorage.getItem('kb-nama') || ''; } catch {}
 const BANNER = {judul: 'Bakmie Ayam Torch', sub: 'Smoky, gurih, porsi mantap', tombol: 'Lihat Menu', kecil: 'Untuk periode hari ini saja', promo: 'BUY 2 BAKMIE GET 1 ICE CREAM'};
 const FIELD = [['judul', 'Slide 1: judul', 30], ['sub', 'Slide 1: kalimat bawah', 45], ['tombol', 'Slide 1: tulisan tombol', 16], ['kecil', 'Slide 2: tulisan kecil', 40], ['promo', 'Slide 2: tulisan besar', 40]];
 let geser = Date.now();
-const ICON = {Bakmie: '🍜', Nasi: '🍚', Minuman: '🥤', Dessert: '🍨'};
+const ICON = {'Semua Menu': '🍽️', Bakmie: '🍜', Nasi: '🍚', Minuman: '🥤', Dessert: '🍨'};
 const siapa = o => `Meja ${o.meja}${o.nama ? ' - ' + esc(o.nama) : ''}`;
 const dipanggil = () => Date.now() < callUntil;
-let view = kasir ? 'daftar' : 'menu', cat = 'Bakmie', sel = null, login = false, seen = null, audio;
+let view = kasir ? 'daftar' : 'menu', cat = 'Semua Menu', sel = null, login = false, seen = null, audio;
 
 const src = n => (window.IMG && window.IMG[n]) || `img/${n}.jpg`;
 const foto = m => `<img class="foto" src="${src(m.img)}" alt="${esc(m.nama)}" onerror="this.removeAttribute('src')">`;
-const menu = sid => MENU.find(m => m.id === id);
+const menu = id => MENU.find(m => m.id === id);
 const habis = id => !!(data.habis || {})[id];
 const orders = () => Object.values(data.orders || {}).sort((a, b) => b.waktu - a.waktu);
 const total = o => (o.items || []).reduce((t, i) => t + i.harga * i.qty, 0);
@@ -95,20 +95,26 @@ function notify() {
 // ===== PELANGGAN =====
 function vMenu() {
   const t = {...BANNER, ...data.banner};
+  const list = cat === 'Semua Menu' ? MENU : MENU.filter(m => m.cat === cat);
   return `<div class="hero" id="hero">
       <div class="slide"><img src="${src('banner-1')}" alt="Semangkuk bakmie ayam torch"><div class="teks"><h2>${esc(t.judul)}</h2><p>${esc(t.sub)}</p><button data-a="lihat">${esc(t.tombol)}</button></div></div>
       <div class="slide"><img src="${src('banner-2')}" alt="Bakmie diangkat dengan sumpit"><div class="teks"><small>${esc(t.kecil)}</small><h2>${esc(t.promo)}</h2></div></div></div>
     <div class="dots">${[0, 1].map(i => `<button class="${i === slide ? 'on' : ''}" data-a="slide" data-v="${i}" aria-label="Banner ${i + 1}"></button>`).join('')}</div>` +
-    `<div class="pills">${['Bakmie','Nasi','Minuman','Dessert'].map(c => `<button class="${c === cat ? 'p' : ''}" data-a="cat" data-v="${c}">${ICON[c]} ${c}</button>`).join('')}</div>
-    <div class="grid">${MENU.filter(m => m.cat === cat).map(m => `<div class="item">${foto(m)}<b>${m.nama}</b><small>${m.ket}</small><span>${rp(m.harga)}</span>
+    `<div class="pills">${['Semua Menu','Bakmie','Nasi','Minuman','Dessert'].map(c => `<button class="${c === cat ? 'p' : ''}" data-a="cat" data-v="${c}">${ICON[c]} ${c}</button>`).join('')}</div>
+    <div class="grid">${list.map(m => `<div class="item">${foto(m)}<b>${m.nama}</b><small>${m.ket}</small><span>${rp(m.harga)}</span>
     <button class="p" data-a="add" data-v="${m.id}" ${habis(m.id) ? 'disabled' : ''}>${habis(m.id) ? 'Habis' : 'Tambah'}</button></div>`).join('')}</div>`;
 }
 function vCart() {
   if (!cart.length) return '<h2>Keranjang</h2><p>Keranjang masih kosong. Pilih menu dulu.</p>';
-  return '<h2>Keranjang</h2>' + cart.map((c, i) => { const m = menu(c.id); return `<div class="card"><div class="row">${foto(m)}<div class="grow"><b>${m.nama}</b><br>${rp(m.harga)}${habis(m.id) ? ' (Habis, hapus dulu)' : ''}</div>
-    <button data-a="qty" data-v="${i}" data-d="-1" aria-label="Kurangi">−</button><b>${c.qty}</b><button data-a="qty" data-v="${i}" data-d="1" aria-label="Tambah">+</button></div>
-    <input class="full" data-note="${i}" value="${esc(c.note)}" maxlength="150" placeholder="Catatan: pedas level 3, es teh tawar"></div>`; }).join('') +
-    `<div class="row between"><b>Total</b><b>${rp(total({items: cart.map(c => ({harga: menu(c.id).harga, qty: c.qty}))}))}</b></div>
+  return '<h2>Keranjang</h2>' + cart.map((c, i) => {
+    const m = menu(c.id);
+    if (!m) return '';
+    return `<div class="card"><div class="row">${foto(m)}<div class="grow"><b>${m.nama}</b><br>${rp(m.harga)}${habis(m.id) ? ' (Habis, hapus dulu)' : ''}</div>
+    <button data-a="qty" data-v="${i}" data-d="-1" aria-label="Kurangi">−</button><b>${c.qty}</b><button data-a="qty" data-v="${i}" data-d="1" aria-label="Tambah">+</button>
+    <button data-a="del" data-v="${i}" aria-label="Hapus">Hapus</button></div>
+    <input class="full" data-note="${i}" value="${esc(c.note)}" maxlength="150" placeholder="Catatan: pedas level 3, es teh tawar"></div>`;
+  }).join('') +
+    `<div class="row between"><b>Total</b><b>${rp(total({items: cart.filter(c => menu(c.id)).map(c => ({harga: menu(c.id).harga, qty: c.qty}))}))}</b></div>
     <input class="full" id="nomeja" inputmode="numeric" placeholder="Nomor meja" value="${meja}" ${par.get('meja') ? 'readonly' : ''}>
     <button class="p full" data-a="pesan">Pesan sekarang</button><p><small>Pembayaran di kasir, QRIS atau cash.</small></p>`;
 }
@@ -168,9 +174,9 @@ function render() {
     $('#app').innerHTML = '<h2>Masuk kasir</h2><input id="pin" type="password" inputmode="numeric" placeholder="PIN kasir"> <button class="p" data-a="masuk">Masuk</button>';
     return;
   }
-  $('#nav').style.display = 'flex';
+  $('#nav').style.display = 'grid';
   const tabs = kasir ? [['daftar','Pesanan'],['kelola','Banner & stok'],['laporan','Laporan'],['qr','QR meja']]
-    : [['menu','Menu'],['keranjang',`Keranjang (${cart.reduce((t, c) => t + c.qty, 0)})`],['saya','Pesanan saya'],['panggil', dipanggil() ? 'Sudah Dipanggil' : 'Panggil Pelayan']];
+    : [['menu','Menu'],['keranjang',`Keranjang (${cart.reduce((t, c) => t + c.qty, 0)})`],['saya','Pesanan'],['panggil', dipanggil() ? 'Dipanggil' : 'Panggil']];
   $('#nav').innerHTML = tabs.map(([v, t]) => `<button class="${v === view ? 'p' : ''}${v === 'panggil' ? ' call' : ''}" data-a="view" data-v="${v}" ${v === 'panggil' && dipanggil() ? 'disabled' : ''}>${t}</button>`).join('');
   $('#app').innerHTML = {menu: vMenu, keranjang: vCart, saya: vMine, daftar: vDaftar, detail: vDetail, kelola: vKelola, laporan: vLaporan, qr: vQR}[view]();
   const h = $('#hero');
@@ -190,6 +196,7 @@ async function act(a, v, el) {
   }
   else if (a === 'add') { const c = cart.find(c => c.id === v && !c.note); c ? c.qty++ : cart.push({id: v, qty: 1, note: ''}); toast(menu(v).nama + ' masuk keranjang'); }
   else if (a === 'qty') { cart[v].qty += +el.dataset.d; if (cart[v].qty < 1) cart.splice(v, 1); }
+  else if (a === 'del') { cart.splice(v, 1); }
   else if (a === 'pesan') {
     meja = $('#nomeja').value.replace(/\D/g, '');
     if (!meja) return toast('Isi nomor meja dulu');
