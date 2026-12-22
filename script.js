@@ -1,10 +1,9 @@
 // ===== PENGATURAN =====
+const SHEET_URL = 'https://script.google.com/macros/s/AKfycbyy2yNom243Xy96BBkH5oQgTf67cq_ysoZd80-KathyXBExx1nPibawvdjHqlKhMF6Qjg/exec';
+const DB_URL = '';
+
 const NAMA_KEDAI = 'Kedai Bakor';
 const PIN_KASIR = '1234';
-// Isi URL Firebase Realtime Database agar HP pelanggan & laptop kasir tersambung.
-// Contoh: 'https://kedai-bakor-default-rtdb.asia-southeast1.firebasedatabase.app'
-// Kosong = mode demo (data hanya tersimpan di browser ini).
-const DB_URL = 'https://script.google.com/macros/s/AKfycbyy2yNom243Xy96BBkH5oQgTf67cq_ysoZd80-KathyXBExx1nPibawvdjHqlKhMF6Qjg/exec';
 
 const M = (cat, id, nama, harga, ket = '', img = id) => ({cat, id, nama, harga, ket, img});
 const B = (id, nama, harga, ket) => M('Bakmie', id, nama, harga, ket, 'bakmie');
