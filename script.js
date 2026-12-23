@@ -26,10 +26,14 @@ const MENU = [
   M('Dessert', 'roti-bakar', 'Roti Bakar', 22000),
   M('Dessert', 'pisang-bakar', 'Pisang Bakar', 22000)
 ];
-const STATUS = ['Pesanan Diterima', 'Sedang Disiapkan', 'Siap Diambil'];
-const BANNER = { judul: 'Bakmie Ayam Torch', sub: 'Smoky, gurih, porsi mantap', tombol: 'Lihat Menu', kecil: 'Untuk periode hari ini saja', promo: 'BUY 2 BAKMIE GET 1 ICE CREAM' };
+const STATUS = ['Pesanan Diterima', 'Sedang Dibuat', 'Diantar ke Meja'];
+const BANNER = { judul: 'Menu Best Seller', sub: 'Smoky, gurih, porsi mantap', tombol: 'Lihat Menu', kecil: 'Untuk periode hari ini saja', promo: 'BUY 2 BAKMIE GET 1 ICE CREAM' };
 const FIELD = [['judul', 'Slide 1: judul', 30], ['sub', 'Slide 1: kalimat bawah', 45], ['tombol', 'Slide 1: tulisan tombol', 16], ['kecil', 'Slide 2: tulisan kecil', 40], ['promo', 'Slide 2: tulisan besar', 40]];
 const ICON = { 'Semua Menu': '🍽️', Bakmie: '🍜', Nasi: '🍚', Minuman: '🥤', Dessert: '🍨' };
+
+// Isi jam buka & alamat di sini (website lama belum punya datanya)
+const JAM_BUKA = '';
+const ALAMAT = '';
 
 // ===== BANTUAN =====
 const $ = s => document.querySelector(s);
@@ -46,17 +50,19 @@ const habis = id => !!(data.habis || {})[id];
 const orders = () => Object.values(data.orders || {}).sort((a, b) => b.waktu - a.waktu);
 const total = o => (o.items || []).reduce((t, i) => t + i.harga * i.qty, 0);
 const siapa = o => `Meja ${o.meja}${o.nama ? ' - ' + esc(o.nama) : ''}`;
-const dipanggil = () => Date.now() < callUntil;
 function toast(t) { const e = $('#toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(e.t); e.t = setTimeout(() => e.style.display = 'none', 3000); }
 
 // ===== KEADAAN =====
 let meja = (par.get('meja') || '').replace(/\D/g, '');
+let metode = load('kb-metode', 'kasir'), pesananSaya = load('kb-orders', []), lang = 'id', faq = [false, false];
 let data = { orders: {}, calls: {}, habis: {}, banner: {} };
-let cart = load('kb-cart', []), mine = load('kb-mine', []);
-let nama = '', draft = '', slide = 0, callUntil = load('kb-call', 0);
-let view = kasir ? 'daftar' : 'menu', cat = 'Semua Menu', sel = null, login = false, seen = null, audio;
+let cart = load('kb-cart', []);
+let nama = load('kb-nama', ''), slide = 0;
+const no2 = m => /^\d+$/.test(m || '') ? String(m).padStart(2, '0') : '-';
+const KAT = { Bakmie: 'M3 12h18a9 8 0 01-18 0zM7 9c2-2 0-3 2-6M12 9c2-2 0-3 2-6', Nasi: 'M3 13h18a9 7 0 01-18 0zM5 13a7 7 0 0114 0', Minuman: 'M6 8h12l-2 13H8zM5 8h14M12 8l2-6h3', Dessert: 'M7 11a5 5 0 1110 0zM7 11l5 11 5-11' };
+const kepala = judul => `<div class="atas"><button class="bulat" data-a="view" data-v="menu" aria-label="Kembali">${SVG('M15 5l-7 7 7 7')}</button><h2>${judul}</h2></div>`;
+let view = kasir ? 'daftar' : 'menu', cat = 'Bakmie', sel = null, login = false, seen = null, audio;
 let geser = Date.now();
-try { nama = sessionStorage.getItem('kb-nama') || ''; meja ||= sessionStorage.getItem('kb-meja') || ''; } catch {}
 
 // ===== PENYIMPANAN: GOOGLE SHEET =====
 const STATUS_SHEET = ['Baru', 'Sedang Disiapkan', 'Siap Diambil'];
@@ -76,7 +82,7 @@ async function write(path, val) {
       await kirim({ action: 'updateStatus', id: val.id, status: STATUS_SHEET[val.status] || 'Baru', bayar: val.bayar || '', items: val.items, total: total(val) });
     } else {
       await kirim({ action: 'create', id: val.id, jam: new Date(val.waktu).toLocaleTimeString('id-ID'),
-        nama: val.nama, meja: val.meja, pesananText: val.items.map(i => `${i.qty}x ${i.nama}`).join(', '),
+        nama: val.nama, meja: val.meja, pesananText: val.items.map(i => `${i.qty}x ${i.nama}`).join(', ') + (val.metode === 'qris' ? ' [Bayar: QRIS]' : ''),
         items: val.items, total: total(val) });
     }
   } catch { toast('Gagal mengirim. Cek koneksi internet.'); return false; }
@@ -113,37 +119,86 @@ function notify() {
 }
 
 // ===== PELANGGAN =====
+const jumlah = id => cart.filter(c => c.id === id).reduce((t, c) => t + c.qty, 0);
+function kontrol(id) {
+  if (habis(id)) return '<span class="habis">Habis</span>';
+  const n = jumlah(id);
+  return n ? `<div class="stepper"><button data-a="kurang" data-v="${id}" aria-label="Kurangi">−</button><b>${n}</b><button data-a="add" data-v="${id}" aria-label="Tambah">+</button></div>`
+    : `<button class="tambah" data-a="add" data-v="${id}">+ Tambah</button>`;
+}
 function vMenu() {
   const t = { ...BANNER, ...data.banner };
-  const list = cat === 'Semua Menu' ? MENU : MENU.filter(m => m.cat === cat);
+  const list = MENU.filter(m => m.cat === cat);
   return `<div class="hero" id="hero">
       <div class="slide"><img src="${src('banner-1')}" alt="Semangkuk bakmie ayam torch"><div class="teks"><h2>${esc(t.judul)}</h2><p>${esc(t.sub)}</p><button data-a="lihat">${esc(t.tombol)}</button></div></div>
       <div class="slide"><img src="${src('banner-2')}" alt="Bakmie diangkat dengan sumpit"><div class="teks"><small>${esc(t.kecil)}</small><h2>${esc(t.promo)}</h2></div></div></div>
     <div class="dots">${[0, 1].map(i => `<button class="${i === slide ? 'on' : ''}" data-a="slide" data-v="${i}" aria-label="Banner ${i + 1}"></button>`).join('')}</div>` +
-    `<div class="pills">${['Semua Menu', 'Bakmie', 'Nasi', 'Minuman', 'Dessert'].map(c => `<button class="${c === cat ? 'p' : ''}" data-a="cat" data-v="${c}">${ICON[c]} ${c}</button>`).join('')}</div>
+    `<div class="pills">${Object.keys(KAT).map(c => `<button class="${c === cat ? 'on' : ''}" data-a="cat" data-v="${c}"><i>${SVG(KAT[c])}</i>${c}</button>`).join('')}</div>
     <div class="grid">${list.map(m => `<div class="item">${foto(m)}<b>${m.nama}</b><small>${m.ket}</small><span>${rp(m.harga)}</span>
-    <button class="p" data-a="add" data-v="${m.id}" ${habis(m.id) ? 'disabled' : ''}>${habis(m.id) ? 'Habis' : 'Tambah'}</button></div>`).join('')}</div>`;
+    ${kontrol(m.id)}</div>`).join('')}</div>`;
 }
+const SVG = d => `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${d}"/></svg>`;
+const TONG = SVG('M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5');
+const namaMetode = m => m === 'qris' ? 'Bayar di Aplikasi QRIS' : 'Bayar di Kasir';
 function vCart() {
-  if (!cart.length) return '<h2>Keranjang</h2><p>Keranjang masih kosong. Pilih menu dulu.</p>';
-  return '<h2>Keranjang</h2>' + cart.map((c, i) => {
+  const isi = cart.filter(c => menu(c.id));
+  const jml = total({ items: isi.map(c => ({ harga: menu(c.id).harga, qty: c.qty })) });
+  return kepala('Keranjang Saya') + (cart.map((c, i) => {
     const m = menu(c.id);
     if (!m) return '';
-    return `<div class="card"><div class="row">${foto(m)}<div class="grow"><b>${m.nama}</b><br>${rp(m.harga)}${habis(m.id) ? ' (Habis, hapus dulu)' : ''}</div>
-    <button data-a="qty" data-v="${i}" data-d="-1" aria-label="Kurangi">−</button><b>${c.qty}</b><button data-a="qty" data-v="${i}" data-d="1" aria-label="Tambah">+</button>
-    <button data-a="del" data-v="${i}" aria-label="Hapus">Hapus</button></div>
+    return `<div class="card baris">${foto(m)}<div class="grow"><b>${m.nama}</b><br><span class="harga">${rp(m.harga)}</span>${habis(m.id) ? ' (Habis, hapus dulu)' : ''}
+    <div class="row between"><div class="pil"><button data-a="qty" data-v="${i}" data-d="-1" aria-label="Kurangi">−</button><b>${c.qty}</b><button data-a="qty" data-v="${i}" data-d="1" aria-label="Tambah">+</button></div>
+    <button class="ikon" data-a="del" data-v="${i}" aria-label="Hapus ${m.nama}">${TONG}</button></div></div>
     <input class="full" data-note="${i}" value="${esc(c.note)}" maxlength="150" placeholder="Catatan: pedas level 3, es teh tawar"></div>`;
-  }).join('') +
-    `<div class="row between"><b>Total</b><b>${rp(total({ items: cart.filter(c => menu(c.id)).map(c => ({ harga: menu(c.id).harga, qty: c.qty })) }))}</b></div>
-    <input class="full" id="nomeja" inputmode="numeric" placeholder="Nomor meja" value="${meja}" ${par.get('meja') ? 'readonly' : ''}>
-    <button class="p full" data-a="pesan">Pesan sekarang</button><p><small>Pembayaran di kasir, QRIS atau cash.</small></p>`;
+  }).join('') || '<p class="card">Keranjang masih kosong. Pilih menu dulu.</p>') +
+    `<button class="full garis" data-a="view" data-v="menu">+ Tambah menu lain</button>
+    <div class="bayar">${['kasir', 'qris'].map(k => `<button class="${metode === k ? 'dipilih' : ''}" aria-pressed="${metode === k}" data-a="metode" data-v="${k}"><i class="radio"></i><span class="grow">${namaMetode(k)}</span>${k === 'qris' ? '<em>QRIS</em>' : SVG('M4 11h16v9H4zM7 11V5h6v6M8 15h.01M12 15h.01M16 15h.01')}</button>`).join('')}</div>
+    ${metode === 'qris' && isi.length ? `<div class="card">${blokQris(jml)}</div>` : ''}
+    <div class="jumlah"><div class="row between"><span>Subtotal</span><span>${rp(jml)}</span></div><div class="row between total"><b>Total</b><b class="harga">${rp(jml)}</b></div></div>
+    <label for="pemesan"><b>Nama Pemesan</b> <small>(opsional)</small></label><input class="full" id="pemesan" maxlength="30" autocomplete="given-name" placeholder="Tamu" value="${esc(nama)}">
+    <button class="p full besar" data-a="pesan" ${isi.length ? '' : 'disabled'}>Pesan Sekarang</button>`;
 }
-const steps = s => `<div class="steps">${STATUS.map((t, i) => `<span class="${i <= s ? 'on' : ''}">${t}</span>`).join('')}</div>`;
-const lines = o => (o.items || []).map(i => `<div class="row between"><span>${i.qty}× ${esc(i.nama)}${i.note ? `<br><small>Catatan: ${esc(i.note)}</small>` : ''}</span><span>${rp(i.harga * i.qty)}</span></div>`).join('');
+const blokQris = jml => `<div class="qris"><img src="img/qris.jpg" alt="QRIS Kedai Bakor"><h3>Scan QR untuk membayar</h3><small>Total yang harus dibayar</small><b class="nominal">${rp(jml)}</b></div>`;
+function tampilQris(jml) {
+  const d = document.createElement('div');
+  d.className = 'modal';
+  d.innerHTML = `<div class="card" role="dialog" aria-label="QRIS">${blokQris(jml)}<button class="p full besar" data-a="tutup">Tutup</button></div>`;
+  document.body.append(d);
+}
 function vMine() {
-  const l = orders().filter(o => mine.includes(o.id));
-  return '<h2>Pesanan saya</h2>' + (l.map(o => `<div class="card"><b>#${o.id.slice(-4)} · ${siapa(o)}</b>${lines(o)}<div class="row between"><b>Total</b><b>${rp(total(o))}</b></div>
-    <small>${o.bayar ? 'Lunas (' + o.bayar + ')' : 'Belum dibayar, silakan bayar di kasir'}</small>${steps(o.status)}</div>`).join('') || '<p>Belum ada pesanan.</p>');
+  pesananSaya.forEach(o => { const s = (data.orders || {})[o.id]; if (s) { o.status = s.status; o.bayar = s.bayar; } });
+  save('kb-orders', pesananSaya);
+  const LANGKAH = ['M5 12l5 5 9-10', 'M5 9h12v5a6 6 0 01-12 0zM17 10h2a2 2 0 010 5h-2', 'M3 18h18M5 18a7 7 0 0114 0M12 8v3'];
+  return kepala('Pesanan Saya') + (pesananSaya.length ? '' : `<div class="kosong"><i>${SVG('M8 4H6v17h12V4h-2M9 3h6v3H9zM9 11h6M9 14h6M9 17h4')}</i><h2>Belum ada pesanan</h2><p>Yuk, lihat menu dan pesan makanan favoritmu.</p><button class="p besar" data-a="view" data-v="menu">Lihat Menu →</button></div>`) +
+    [...pesananSaya].reverse().map(o => `<div class="card"><div class="row between"><span class="lencana">${STATUS[o.status]}</span><span class="estimasi">${SVG('M12 3a9 9 0 100 18 9 9 0 000-18M12 7v5l3 2')}<span><small>Estimasi</small><br><b>10-15 menit</b></span></span></div>
+    <div class="alur">${STATUS.map((t, i) => `<div class="${i < o.status ? 'lewat' : i === o.status ? 'kini' : ''}"><i>${SVG(LANGKAH[i < o.status ? 0 : i])}</i><b>${t}</b><small>${i < o.status ? 'Selesai' : i === o.status ? 'Proses sekarang' : 'Menunggu'}</small></div>`).join('')}</div></div>
+    <div class="card meja"><small>Nomor Meja</small><br><b>Meja ${no2(o.meja)} - ${esc(o.nama || 'Tamu')}</b></div>
+    <div class="row between"><h3>Daftar Item</h3><span class="harga">${o.items.length} item</span></div>
+    ${o.items.map(i => { const m = MENU.find(x => x.nama === i.nama); return `<div class="card row">${m ? foto(m) : ''}<div class="grow"><b>${esc(i.nama)}</b>${i.note ? `<br><small>${esc(i.note)}</small>` : ''}<br><span class="qty">x${i.qty}</span></div><div class="kanan"><b>${rp(i.harga)}</b><br><small>${rp(i.harga * i.qty)}</small></div></div>`; }).join('')}
+    <div class="card"><div class="row between"><span><small>Metode Pembayaran</small><br><b>${namaMetode(o.metode)}</b></span><span class="lencana ${o.bayar ? 'lunas' : 'belum'}">${o.bayar ? '✓ Lunas' : 'Belum dibayar'}</span></div><hr>
+    <div class="row between"><span>Subtotal</span><span>${rp(total(o))}</span></div><div class="row between total"><b>Total Harga</b><b class="harga">${rp(total(o))}</b></div>
+    ${o.metode === 'qris' && !o.bayar ? '<button class="full garis" data-a="qris" data-v="${o.id}">Tampilkan QRIS</button>' : ''}</div>`).join('') +
+    (pesananSaya.length ? '<button class="p full besar" data-a="view" data-v="menu">+ Tambah Menu Lagi</button>' : '');
+}
+
+// ===== HALAMAN BANTUAN =====
+const TEKS = {
+  id: { judul: 'Bantuan', sub: 'Tim kami akan segera datang ke meja kamu', umum: 'Pertanyaan Umum', ketuk: 'Ketuk untuk melihat jawaban', panggil: 'Panggil Pelayan', toast: 'Pelayan dipanggil, mohon tunggu sebentar', jam: 'Jam buka', alamat: 'Alamat', kosong: 'Belum tersedia',
+    faq: [['Cara pesan gimana?', 'Pilih menu lalu klik + Tambah. Buka Keranjang, cek pesanan, pilih cara bayar, lalu klik Pesan Sekarang.'],
+      ['Cara bayar di kasir / QRIS gimana?', 'Bayar di Kasir: pesan dulu, lalu bayar di kasir (tunai atau QRIS). Bayar di Aplikasi QRIS: klik Pesan Sekarang, lalu scan gambar QRIS yang muncul.']],
+    nav: ['Menu', 'Keranjang', 'Pesanan', 'Bantuan'], tag: 'MAKANAN • MINUMAN • SANTAPAN', meja: 'Meja' },
+  en: { judul: 'Help', sub: 'Our team will come to your table shortly', umum: 'Common Questions', ketuk: 'Tap to see the answer', panggil: 'Call Waiter', toast: 'Waiter called, please wait a moment', jam: 'Opening hours', alamat: 'Address', kosong: 'Not available yet',
+    faq: [['How do I order?', 'Pick a dish and tap + Tambah (Add). Open Cart, check your order, choose how to pay, then tap Pesan Sekarang (Order Now).'],
+      ['How do I pay at the cashier / with QRIS?', 'Pay at cashier: order first, then pay at the cashier (cash or QRIS). Pay in app with QRIS: tap Pesan Sekarang (Order Now), then scan the QRIS image that appears.']],
+    nav: ['Menu', 'Cart', 'Orders', 'Help'], tag: 'FOOD • DRINKS • TREATS', meja: 'Table' }
+};
+function vBantuan() {
+  const t = TEKS[lang];
+  return `<div class="row between judul"><h2>${t.judul}</h2><div class="bahasa">${['id', 'en'].map(l => `<button class="${lang === l ? 'p' : ''}" data-a="lang" data-v="${l}">${l.toUpperCase()}</button>`).join('')}</div></div>
+    <button class="panggil" data-a="panggil"><i>${SVG('M6 16V11a6 6 0 0112 0v5l2 2H4zM10 21h4')}</i><span class="grow"><b>${t.panggil}</b><br>${t.sub}</span><span>›</span></button>
+    <div class="row between"><h3>${t.umum}</h3><small>${t.ketuk}</small></div>
+    ${t.faq.map(([q, a], i) => `<div class="card"><button class="tanya" data-a="faq" data-v="${i}" aria-expanded="${faq[i]}"><i class="i${i}">${SVG(i ? 'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h2v2M20 14v6h-6' : 'M5 8h14l-1 13H6zM9 8a3 4 0 016 0')}</i><span class="grow">${q}</span><span class="panah">${faq[i] ? '⌄' : '›'}</span></button>${faq[i] ? `<p>${a}</p>` : ''}</div>`).join('')}
+    <div class="card info"><h3>${NAMA_KEDAI}</h3><small>${t.jam}</small><p>${esc(JAM_BUKA || t.kosong)}</p><small>${t.alamat}</small><p>${esc(ALAMAT || t.kosong)}</p>${ALAMAT ? `<a href="https://maps.google.com/?q=${encodeURIComponent(ALAMAT)}" target="_blank" rel="noopener">Maps ›</a>` : ''}</div>`;
 }
 
 // ===== KASIR =====
@@ -179,25 +234,23 @@ function vQR() {
 
 function render() {
   $('#nama').textContent = NAMA_KEDAI;
-  $('#meja').textContent = kasir ? 'Kasir' : nama ? `Halo, ${nama}${meja ? ' · Meja ' + meja : ''}` : meja ? 'Meja ' + meja : 'Tamu';
-  if (!kasir && (!nama || !meja)) {
-    $('#nav').style.display = 'none';
-    $('#app').innerHTML = `<h2>Selamat datang</h2><label for="tamu">Nama kamu</label><input class="full" id="tamu" maxlength="30" autocomplete="given-name" value="${esc(draft || nama)}">
-      ${par.get('meja') ? '' : `<label for="mejaawal">Nomor meja</label><input class="full" id="mejaawal" inputmode="numeric" value="${meja}">`}
-      <p id="warn" role="alert"></p><button class="p full" id="lanjut" data-a="lanjut">Lanjut</button>`;
-    cek();
-    return;
-  }
+  const t = TEKS[view === 'bantuan' ? lang : 'id'];
+  $('#meja').textContent = kasir ? 'Kasir' : `${t.meja} ${no2(meja)}`;
+  $('header').hidden = !kasir && view !== 'menu';
+  $('header p').textContent = t.tag;
+  document.documentElement.lang = view === 'bantuan' ? lang : 'id';
   if (kasir && !login) {
     $('#nav').hidden = true; $('#nav').style.display = 'none';
     $('#app').innerHTML = '<h2>Masuk kasir</h2><input id="pin" type="password" inputmode="numeric" placeholder="PIN kasir"> <button class="p" data-a="masuk">Masuk</button>';
     return;
   }
   $('#nav').style.display = 'grid';
+  const IKON = ['M3 11l9-8 9 8v10h-6v-6H9v6H3z', 'M3 4h2l3 11h10l3-8H6M9 20h.01M17 20h.01', 'M8 4H6v17h12V4h-2M9 3h6v3H9zM9 11h6M9 14h6M9 17h4', 'M4 15v-3a8 8 0 0116 0v3M4 13h3v6H5a1 1 0 01-1-1zM20 13h-3v6h2a1 1 0 001-1zM17 19c0 2-2 2-5 2'];
+  const n = cart.reduce((a, c) => a + c.qty, 0);
   const tabs = kasir ? [['daftar', 'Pesanan'], ['kelola', 'Banner & stok'], ['laporan', 'Laporan'], ['qr', 'QR meja']]
-    : [['menu', 'Menu'], ['keranjang', `Keranjang (${cart.reduce((t, c) => t + c.qty, 0)})`], ['saya', 'Pesanan'], ['panggil', dipanggil() ? 'Dipanggil' : 'Panggil']];
-  $('#nav').innerHTML = tabs.map(([v, t]) => `<button class="${v === view ? 'p' : ''}${v === 'panggil' ? ' call' : ''}" data-a="view" data-v="${v}" ${v === 'panggil' && dipanggil() ? 'disabled' : ''}>${t}</button>`).join('');
-  $('#app').innerHTML = { menu: vMenu, keranjang: vCart, saya: vMine, daftar: vDaftar, detail: vDetail, kelola: vKelola, laporan: vLaporan, qr: vQR }[view]();
+    : ['menu', 'keranjang', 'saya', 'bantuan'].map((v, i) => [v, SVG(IKON[i]) + t.nav[i] + (i === 1 ? `<i class="badge">${n}</i>` : '')]);
+  $('#nav').innerHTML = tabs.map(([v, label]) => `<button class="${v === view ? 'on' : ''}" data-a="view" data-v="${v}">${label}</button>`).join('');
+  $('#app').innerHTML = { menu: vMenu, keranjang: vCart, saya: vMine, bantuan: vBantuan, daftar: vDaftar, detail: vDetail, kelola: vKelola, laporan: vLaporan, qr: vQR }[view]();
   const h = $('#hero');
   if (h) { h.scrollLeft = slide * h.clientWidth; h.onscroll = () => { geser = Date.now(); slide = Math.round(h.scrollLeft / h.clientWidth); document.querySelectorAll('.dots button').forEach((d, i) => d.classList.toggle('on', i === slide)); }; }
 }
@@ -206,25 +259,29 @@ function render() {
 let busy = false;
 async function act(a, v, el) {
   const o = () => structuredClone(data.orders[sel]);
-  if (a === 'view') { if (v === 'panggil') return panggil(); view = v; scrollTo(0, 0); }
+  if (a === 'view') { view = v; scrollTo(0, 0); }
   else if (a === 'cat') cat = v;
   else if (a === 'slide') { const h = $('#hero'); h.scrollTo({ left: v * h.clientWidth, behavior: 'smooth' }); return; }
-  else if (a === 'lanjut') {
-    nama = $('#tamu').value.trim(); if ($('#mejaawal')) meja = $('#mejaawal').value.replace(/\D/g, '');
-    try { sessionStorage.setItem('kb-nama', nama); sessionStorage.setItem('kb-meja', meja); } catch {}
-  }
-  else if (a === 'add') { const c = cart.find(c => c.id === v && !c.note); c ? c.qty++ : cart.push({ id: v, qty: 1, note: '' }); toast(menu(v).nama + ' masuk keranjang'); }
+  else if (a === 'add') { const c = cart.find(c => c.id === v && !c.note); c ? c.qty++ : cart.push({ id: v, qty: 1, note: '' }); }
+  else if (a === 'kurang') { const i = cart.map(c => c.id).lastIndexOf(v); if (i >= 0 && --cart[i].qty < 1) cart.splice(i, 1); }
+  else if (a === 'metode') metode = v, save('kb-metode', v);
+  else if (a === 'lang') lang = v;
+  else if (a === 'faq') faq[v] = !faq[v];
+  else if (a === 'panggil') return toast(TEKS[lang].toast);
+  else if (a === 'qris') return tampilQris(total(pesananSaya.find(o => o.id === v)));
+  else if (a === 'tutup') return $('.modal').remove();
   else if (a === 'qty') { cart[v].qty += +el.dataset.d; if (cart[v].qty < 1) cart.splice(v, 1); }
   else if (a === 'del') { cart.splice(v, 1); }
   else if (a === 'pesan') {
-    meja = $('#nomeja').value.replace(/\D/g, '');
-    if (!meja) return toast('Isi nomor meja dulu');
+    if (!cart.length) return;
     await sync();
     if (cart.some(c => habis(c.id))) { render(); return toast('Ada menu yang habis. Hapus dari keranjang.'); }
     const id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-    const ok = await write('orders/' + id, { id, nama, meja, waktu: Date.now(), status: 0, items: cart.map(c => ({ nama: menu(c.id).nama, harga: menu(c.id).harga, qty: c.qty, note: c.note })) });
-    if (!ok) return;
-    mine.push(id); save('kb-mine', mine); cart = []; view = 'saya';
+    const pesanan = { id, nama: nama.trim().replace(/^[=+\-@]+/, '') || 'Tamu', meja: meja || '-', metode, waktu: Date.now(), status: 0, items: cart.map(c => ({ nama: menu(c.id).nama, harga: menu(c.id).harga, qty: c.qty, note: c.note })) };
+    if (!await write('orders/' + id, pesanan)) return;
+    pesananSaya.push(pesanan); save('kb-orders', pesananSaya);
+    cart = []; view = 'saya'; scrollTo(0, 0);
+    if (metode === 'qris') tampilQris(total(pesanan));
   }
   else if (a === 'masuk') { if ($('#pin').value !== PIN_KASIR) return toast('PIN salah'); login = true; audio = new AudioContext(); notify(); }
   else if (a === 'buka') { sel = v; view = 'detail'; }
@@ -249,28 +306,13 @@ async function act(a, v, el) {
   save('kb-cart', cart);
   render();
 }
-function cek() {
-  const n = $('#tamu').value.trim(), m = $('#mejaawal') ? $('#mejaawal').value.replace(/\D/g, '') : meja;
-  $('#lanjut').disabled = n.length < 2 || !m;
-  $('#warn').textContent = n.length < 2 ? 'Isi nama dulu ya' : !m ? 'Isi nomor meja ya' : '';
-}
-async function panggil() {
-  if (dipanggil()) return;
-  const t = Date.now();
-  if (!await write(`calls/meja${meja}_${t}`, { meja, nama, waktu: t })) return;
-  callUntil = t + 60000; save('kb-call', callUntil);
-  setTimeout(render, 60100);
-  toast('Pelayan dipanggil untuk Meja ' + meja);
-  render();
-}
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-a]');
   if (!b || busy) return;
   busy = true;
   try { await act(b.dataset.a, b.dataset.v, b); } finally { busy = false; }
 });
-document.addEventListener('input', e => { if (e.target.id === 'tamu' || e.target.id === 'mejaawal') { draft = $('#tamu').value; cek(); } if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save('kb-cart', cart); } });
-if (dipanggil()) setTimeout(render, callUntil - Date.now() + 100);
+document.addEventListener('input', e => { if (e.target.id === 'pemesan') { nama = e.target.value; save('kb-nama', nama); } if (e.target.dataset.note) { cart[e.target.dataset.note].note = e.target.value; save('kb-cart', cart); } });
 setInterval(() => {
   const h = $('#hero');
   if (h && Date.now() - geser >= 4000) { geser = Date.now(); h.scrollTo({ left: (slide + 1) % 2 * h.clientWidth, behavior: 'smooth' }); }
